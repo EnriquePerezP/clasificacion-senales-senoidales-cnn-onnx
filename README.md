@@ -13,9 +13,7 @@
 
 <br>
 
-<img src="docs/figuras/inferencia-gnu-radio.png" alt="Simulación en GNU Radio con la señal de entrada y las cinco salidas del bloque ONNX" width="100%">
-
-<sub>La fuente genera una senoidal de 440 Hz y amplitud 0.75, con el ruido desactivado. En la ventana mostrada, el detector asigna una probabilidad senoidal de 99.56 % y el estimador devuelve 444.23 Hz y una amplitud de 0.653.</sub>
+<img src="docs/figuras/bloques-gnu-radio.png" alt="Diagrama de GNU Radio Companion. La señal y el ruido se suman, Stream to Vector agrupa 1024 muestras y el bloque Detector y estimador ONNX entrega cinco salidas." width="100%">
 
 </div>
 
@@ -23,7 +21,7 @@
 
 ## Descripción general
 
-Como primera etapa de la residencia profesional sobre **radio definida por software (SDR) cognitiva con inteligencia artificial**, se validó en simulación la integración de dos redes convolucionales unidimensionales (CNN 1D) en un flujo de GNU Radio. La tarea consiste en reconocer señales senoidales entre tres formas de onda sintéticas y estimar sus parámetros.
+Este proyecto se desarrolló durante la residencia profesional de Ingeniería Electrónica en el Instituto Tecnológico de Oaxaca, en el marco del trabajo sobre **radio definida por software (SDR) cognitiva con inteligencia artificial**. Se implementó un bloque en GNU Radio que utiliza dos redes convolucionales unidimensionales (CNN 1D) para reconocer señales senoidales y estimar sus parámetros. El bloque se evaluó en simulación con ondas senoidales, cuadradas y triangulares.
 
 El **detector** recibe una ventana de 1024 muestras reales. Si la probabilidad senoidal alcanza el umbral de 0.5, el **estimador** calcula la frecuencia, la amplitud y la fase al comienzo de esa ventana. Los modelos se entrenaron en PyTorch y se exportaron a ONNX. Tanto la API de Python como el bloque síncrono de GNU Radio ejecutan la inferencia en CPU con **ONNX Runtime**.
 
@@ -33,32 +31,43 @@ El **detector** recibe una ventana de 1024 muestras reales. Si la probabilidad s
 | Clases evaluadas | Senoidal (clase positiva) frente a cuadrada y triangular (clase negativa) |
 | Rangos de generación | Frecuencia: 100–1000 Hz · Amplitud: 0.25–1.0 · Fase: 0°–360° |
 | Modelos desplegados | Detector CNN 1D (14 369 parámetros) + Estimador CNN 1D (80 484 parámetros) |
-| Motor de inferencia | ONNX Runtime (`CPUExecutionProvider`, opset 18, lote dinámico `B`) |
+| Ejecución de los modelos | ONNX Runtime en CPU (`CPUExecutionProvider`), con modelos ONNX exportados en opset 18 |
 
 ---
 
 ## Arquitectura
 
-Los cinco puertos del bloque de GNU Radio entregan, en orden, **la probabilidad senoidal, la decisión, la frecuencia, la amplitud y la fase** de cada ventana. El primer puerto conserva el valor `p` calculado por el detector en ambas ramas. Con decisión `0`, los ceros en los últimos tres puertos indican que se omitió la estimación.
+El detector asigna a cada ventana una probabilidad `p` entre 0 y 1 de que la señal sea senoidal. Los cinco puertos del bloque entregan, en orden, **probabilidad, decisión, frecuencia, amplitud y fase**. Cuando la decisión es `0`, el primer puerto conserva la probabilidad calculada y los tres puertos de parámetros toman el valor cero.
 
 ```mermaid
 flowchart TD
     S["Señal real a 8 kHz"] --> V["Stream to Vector (1024 muestras)"]
-    V --> D["Detector CNN 1D"]
-    D --> G{"p >= 0.5"}
-    G -- "Sí" --> E["Estimador CNN 1D"]
+    V --> D["Detector"]
+    D --> G{"¿p ≥ 0.5?"}
+    G -- "Sí" --> E["Estimador"]
     G -- "No" --> O1["Salida (p, 0, 0, 0, 0)"]
     E --> O2["Salida (p, 1, frecuencia, amplitud, fase)"]
+
+    classDef entrada fill:#164E63,stroke:#67E8F9,color:#FFFFFF,stroke-width:2px
+    classDef detector fill:#1E3A8A,stroke:#93C5FD,color:#FFFFFF,stroke-width:2px
+    classDef decision fill:#713F12,stroke:#FCD34D,color:#FFFFFF,stroke-width:2px
+    classDef estimacion fill:#065F46,stroke:#6EE7B7,color:#FFFFFF,stroke-width:2px
+    classDef rechazo fill:#334155,stroke:#CBD5E1,color:#FFFFFF,stroke-width:2px
+    class S,V entrada
+    class D detector
+    class G decision
+    class E,O2 estimacion
+    class O1 rechazo
 ```
 
-### Contratos de los modelos ONNX
+### Qué hacen el detector y el estimador
 
-| Modelo | Archivo | Entrada `muestras` | Salida (`float32`) |
-| :--- | :--- | :--- | :--- |
-| Detector aumentado | [`detector_senoidal_cnn_ruido.onnx`](onnx/modelos/detector_senoidal_cnn_ruido.onnx) | `(B, 1, 1024)` | `probabilidad_senoidal (B, 1)` con sigmoide integrada |
-| Estimador de parámetros | [`estimador_parametros_cnn.onnx`](onnx/modelos/estimador_parametros_cnn.onnx) | `(B, 1, 1024)` | `parametros_internos (B, 4)`: frecuencia norm., amplitud norm., $\sin\phi$, $\cos\phi$ |
+| Modelo | Qué recibe | Qué devuelve por ventana |
+| :--- | :--- | :--- |
+| **Detector** · [archivo ONNX](onnx/modelos/detector_senoidal_cnn_ruido.onnx) | Las 1024 muestras de la señal. | Un valor entre 0 y 1 que indica la probabilidad de que sea senoidal. |
+| **Estimador** · [archivo ONNX](onnx/modelos/estimador_parametros_cnn.onnx) | Las mismas 1024 muestras, cuando el detector acepta la ventana. | Cuatro valores que el bloque convierte en frecuencia (Hz), amplitud y fase (grados). Dos de esos valores representan el seno y el coseno de la fase. |
 
-El detalle de capas convolucionales, normalización de objetivos, generación del dataset y entrenamiento se encuentra en [`docs/metodologia-y-reproducibilidad.md`](docs/metodologia-y-reproducibilidad.md).
+En ambos modelos ONNX, la entrada `muestras` tiene la forma `(B, 1, 1024)`. **`B` es la cantidad de ventanas que se procesan juntas** en una llamada al modelo. El `1` indica un único canal y `1024` es la cantidad de muestras de ese canal por ventana. El bloque de GNU Radio envía una ventana a la vez al modelo, por lo que usa `B = 1`. Los nombres y dimensiones de las salidas se detallan en la [metodología](docs/metodologia-y-reproducibilidad.md#exportación-a-onnx).
 
 ---
 
@@ -118,7 +127,7 @@ La interfaz permite alternar entre onda senoidal, cuadrada y triangular, variar 
 
 ### Detector de referencia
 
-El detector entrenado con el conjunto principal de señales con ruido acertó **79 de 90 ventanas de prueba (87.78 %)**. Detectó 40 de las 45 senoidales. Las seis falsas alarmas correspondieron a señales triangulares. [Matriz de confusión y resultados por clase](docs/resultados-detallados.md#3-detector-de-referencia-sobre-el-csv-principal)
+El detector entrenado con el conjunto principal de señales con ruido acertó **79 de 90 ventanas de prueba (87.78 %)**. Detectó 40 de las 45 senoidales. Las seis falsas alarmas correspondieron a señales triangulares. [Matriz de confusión y resultados por forma de onda](docs/resultados-detallados.md#detección-por-forma-de-onda)
 
 ### Robustez del detector frente al ruido
 
@@ -149,16 +158,6 @@ El estimador se evaluó directamente sobre **45 senoidales de prueba** del conju
 <img src="modelos/estimador_cnn/resultados/comparacion_parametros_estimador.png" alt="Dispersión de frecuencia, amplitud y fase estimadas frente a los valores reales" width="100%">
 
 La exportación se verificó con una prueba independiente. Ambos grafos pasaron `onnx.checker.check_model`. Al comparar las salidas de PyTorch y ONNX Runtime en CPU con tres señales de comprobación, las diferencias absolutas máximas observadas fueron $4.77 \times 10^{-7}$ para la probabilidad del detector y $1.19 \times 10^{-7}$ para las salidas internas del estimador.
-
----
-
-## Limitaciones y trabajo pendiente
-
-- **Alcance de la simulación.** Las pruebas utilizaron senoidales, cuadradas y triangulares sintéticas. Queda pendiente evaluar capturas de un receptor SDR.
-- **Latencia del flujo.** Los 128 ms corresponden a la duración de señal representada por cada ventana. Queda pendiente medir la latencia de extremo a extremo y el rendimiento sostenido del flujo de GNU Radio.
-- **Formas de onda en GNU Radio.** Con desplazamiento cero, las fuentes cuadrada y triangular de GNU Radio generan señales entre `0` y `A`. En el conjunto de entrenamiento ambas formas de onda son bipolares, con valores entre `-A` y `+A`. Esta diferencia debe tenerse en cuenta al interpretar las pruebas interactivas.
-- **Estimación de fase.** El error angular medio de 80.21° limita la precisión con que se puede recuperar la fase inicial de una ventana.
-- **Evaluación conjunta.** Las métricas agregadas corresponden a cada modelo por separado. Los dos ejemplos de extremo a extremo comprueban el funcionamiento del bloque. Queda pendiente medir, en una misma partición de prueba, cuántas senoidales se detectan y con qué error se estiman sus parámetros.
 
 ---
 
@@ -195,7 +194,7 @@ La exportación se verificó con una prueba independiente. Ambos grafos pasaron 
 ## Documentación adicional
 
 - [**Metodología, arquitectura y reproducibilidad**](docs/metodologia-y-reproducibilidad.md): formulación de señales, arquitectura capa por capa, entrenamiento en PyTorch, flujo de GNU Radio y guía completa para reproducir experimentos desde el commit de referencia `eaf32df`.
-- [**Resultados detallados y verificación**](docs/resultados-detallados.md): evaluación del detector de referencia, matriz de confusión, proyección PCA, distribuciones de error del estimador y pruebas de equivalencia PyTorch vs. ONNX Runtime.
+- El análisis experimental desglosa las falsas alarmas, las senoidales omitidas al añadir ruido, los errores de estimación y las cinco salidas del bloque ante dos señales conocidas. [**Resultados experimentales**](docs/resultados-detallados.md)
 
 ---
 

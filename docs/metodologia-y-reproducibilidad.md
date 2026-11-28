@@ -66,7 +66,7 @@ Ambas redes se entrenan por separado en CPU durante 20 épocas con **Adam** (`lr
 
 ### Extractor convolucional compartido en estructura (pesos independientes)
 
-Ambas redes reciben tensores `(B, 1, 1024)`. Cada capa `Conv1d` va seguida de `BatchNorm1d` y `ReLU`:
+Las dos redes reciben datos con la forma `(B, 1, 1024)`. La primera dimensión, `B`, cuenta las ventanas agrupadas en un lote. Cada ventana tiene un canal y 1024 muestras. Cada capa convolucional `Conv1d` va seguida de `BatchNorm1d` y `ReLU`.
 
 | Bloque | Canales | Núcleo / relleno | Reducción temporal | Salida por ventana |
 | :---: | :---: | :---: | :--- | :---: |
@@ -79,13 +79,20 @@ Ambas redes reciben tensores `(B, 1, 1024)`. Cada capa `Conv1d` va seguida de `B
 - **Detector (14 369 parámetros):** promedia globalmente los 64 canales a lo largo del eje temporal y aplica una capa lineal `64 → 1`.
 - **Estimador (80 484 parámetros):** aplica promedio adaptativo conservando 8 posiciones por canal (`64 × 8 = 512`), proyecta a `128` con capa lineal + `ReLU`, y conecta tres cabezas lineales para frecuencia normalizada, amplitud normalizada y el par $(\sin\phi, \cos\phi)$.
 
-Los objetivos de frecuencia y amplitud se escalan a $[0, 1]$ usando los límites de [`configuracion.yml`](../configuracion.yml). Al decodificar, las predicciones se recortan a $[0, 1]$ y se convierten a sus unidades físicas. La fase se reconstruye con $\operatorname{atan2}(\sin\phi, \cos\phi)$ en grados módulo 360, y su error se mide mediante la distancia angular mínima:
+Para el entrenamiento, la frecuencia y la amplitud se escalan al intervalo $[0, 1]$ mediante los límites de [`configuracion.yml`](../configuracion.yml). Al decodificar la salida, el bloque recorta ambas predicciones a ese intervalo y recupera la frecuencia en Hz y la amplitud en la escala de la señal.
+
+El estimador también predice el seno y el coseno de la fase. El bloque recupera el ángulo con `atan2(seno_estimado, coseno_estimado)`, convierte el resultado de radianes a grados y aplica módulo 360 para expresarlo entre 0° y 360° (sin incluir 360°). El error de fase se mide por la distancia más corta entre los dos ángulos. Por ejemplo, entre una fase real de 359° y una estimada de 1° hay 2° de error.
 
 $$e_\phi = \left|\left((\hat{\phi} - \phi + 180) \bmod 360\right) - 180\right|$$
 
 ### Exportación a ONNX
 
 El script [`onnx/exportacion_onnx.py`](../onnx/exportacion_onnx.py) exporta ambos modelos con `torch.onnx.export(..., dynamo=True)`, **opset 18**, pesos embebidos y dimensión de lote dinámica `B`. En el detector se incorpora la activación sigmoide dentro del grafo para entregar directamente la probabilidad en $[0, 1]$.
+
+| Modelo | Entrada (`float32`) | Salida (`float32`) | Valores por ventana |
+| :--- | :--- | :--- | :--- |
+| Detector | `muestras (B, 1, 1024)` | `probabilidad_senoidal (B, 1)` | Probabilidad senoidal. |
+| Estimador | `muestras (B, 1, 1024)` | `parametros_internos (B, 4)` | Frecuencia normalizada, amplitud normalizada, seno de la fase y coseno de la fase, en ese orden. |
 
 ---
 
@@ -159,6 +166,129 @@ python -m representaciones_visuales.resultados_modelo_clasificador --sin-mostrar
 python -m modelos.estimador_cnn.vizualizar_estimador
 python -m representaciones_visuales.visualizar_dataset senal_000001
 ```
+
+### Comprobaciones con los modelos guardados
+
+Los ejemplos se ejecutan desde la raíz del repositorio. Los de clasificación y estimación utilizan el entorno completo de PyTorch. Las pruebas de integración utilizan el entorno indicado en cada ejemplo.
+
+<details>
+<summary>Reproducir los aciertos y errores del detector desplegado por nivel de ruido</summary>
+
+El experimento aplica cinco intensidades a las mismas 90 ventanas. Este ejemplo usa el detector aumentado guardado, la semilla del proyecto y una copia temporal del conjunto limpio.
+
+```python
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from modelos.clasificador_cnn.prueba_clasificador_ruido import experimento_ruido as experimento
+
+detector, _ = experimento.cargar_modelo_entrenado(experimento.RUTA_MODELO_RUIDO)
+with TemporaryDirectory() as carpeta:
+    ruta = Path(carpeta) / "senales_limpias.csv"
+    experimento.crear_dataset(ruta_salida=ruta, ruido_activado=False)
+    prueba = experimento.preparar_datos(ruta_dataset=ruta)["prueba"]
+    resultados = experimento.evaluar_niveles_de_ruido(detector, prueba)
+
+print("Ruido | Senoidales detectadas | Senoidales omitidas | Falsas alarmas")
+for fila in resultados:
+    print(fila["intensidad_ruido"], fila["verdaderos_positivos"],
+          fila["falsos_negativos"], fila["falsos_positivos"], sep=" | ")
+```
+
+</details>
+
+<details>
+<summary>Calcular los errores del estimador en las 45 senoidales de prueba</summary>
+
+Las tres columnas corresponden a frecuencia, amplitud y fase, en ese orden. Para la tercera se calcula la distancia angular mínima.
+
+```python
+import numpy as np
+from modelos.estimador_cnn.evaluacion_modelo import diferencia_fase_grados, evaluar_estimador_guardado
+
+resultado, _, _ = evaluar_estimador_guardado()
+estimado = resultado["predicciones"]
+real = resultado["parametros_reales"]
+errores = np.abs(estimado - real)
+errores[:, 2] = diferencia_fase_grados(estimado[:, 2], real[:, 2])
+print("Media", errores.mean(axis=0))
+print("Mediana", np.median(errores, axis=0))
+print("Ventanas con error de fase superior a 90°", np.count_nonzero(errores[:, 2] > 90))
+```
+
+</details>
+
+<details>
+<summary>Comprobar la exportación de PyTorch a ONNX</summary>
+
+En el entorno completo, esta comparación comprueba cada grafo y calcula la mayor diferencia absoluta entre las salidas de PyTorch y ONNX Runtime en CPU. Se prueban una senoidal de 100 Hz y amplitud 1.0, una senoidal de 1000 Hz y amplitud 0.25 y una cuadrada de 100 Hz. La primera ventana se evalúa por separado y luego se evalúan las tres juntas. Las tolerancias absoluta y relativa son de `1e-5`.
+
+```python
+import sys
+sys.path.insert(0, "onnx")
+
+from exportacion_onnx import comparar_pytorch_onnx, RUTA_DETECTOR_ONNX, RUTA_ESTIMADOR_ONNX
+from modelos.integracion_modelos import cargar_sistema
+
+detector, estimador = cargar_sistema()
+print(comparar_pytorch_onnx(detector, RUTA_DETECTOR_ONNX, incluir_sigmoid=True))
+print(comparar_pytorch_onnx(estimador, RUTA_ESTIMADOR_ONNX))
+```
+
+</details>
+
+<details>
+<summary>Procesar una senoidal y una cuadrada con la API de Python</summary>
+
+Usar el entorno de inferencia ONNX del [inicio rápido](../README.md#inicio-rápido).
+
+```python
+import sys
+sys.path.insert(0, "onnx")
+
+from inferencia_onnx import analizar_senal_onnx, cargar_sistema_onnx
+from modelos.generador_senales import generar_cuadrada, generar_senoidal
+
+detector, estimador = cargar_sistema_onnx()
+for generar in (generar_senoidal, generar_cuadrada):
+    _, muestras = generar(550, 0.625, 180)
+    print(generar.__name__, analizar_senal_onnx(muestras, detector, estimador))
+```
+
+</details>
+
+<details>
+<summary>Leer los cinco puertos del bloque de GNU Radio</summary>
+
+Usar el Python de **Radioconda**. El flujo procesa primero la senoidal y luego la cuadrada. Cada fila impresa contiene la probabilidad senoidal, la decisión, la frecuencia, la amplitud y la fase de una ventana.
+
+```python
+import numpy as np
+from gnuradio import blocks, gr
+
+from gnu_radio.bloque_inferencia_onnx import BloqueInferenciaONNX
+from modelos.generador_senales import NUMERO_MUESTRAS, generar_cuadrada, generar_senoidal
+
+_, senoidal = generar_senoidal(550, 0.625, 180)
+_, cuadrada = generar_cuadrada(550, 0.625, 180)
+entrada = np.concatenate((senoidal, cuadrada)).astype(np.float32)
+
+flujo = gr.top_block()
+fuente = blocks.vector_source_f(entrada.tolist(), False)
+ventanas = blocks.stream_to_vector(gr.sizeof_float, NUMERO_MUESTRAS)
+inferencia = BloqueInferenciaONNX()
+flujo.connect(fuente, ventanas, inferencia)
+
+salidas = [blocks.vector_sink_f() for _ in range(5)]
+for puerto, salida in enumerate(salidas):
+    flujo.connect((inferencia, puerto), salida)
+
+flujo.run()
+for p, decision, frecuencia, amplitud, fase in zip(*(salida.data() for salida in salidas)):
+    print(f"{p:.2%}  {decision:.0f}  {frecuencia:.2f} Hz  {amplitud:.3f}  {fase:.2f}°")
+```
+
+</details>
 
 ### Reentrenamiento completo y exportación
 

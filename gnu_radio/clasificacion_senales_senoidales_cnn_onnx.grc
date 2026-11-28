@@ -294,7 +294,7 @@ blocks:
     color7: ("black", "black")
     color8: ("black", "black")
     color9: ("black", "black")
-    comment: "Los par\xE1metros valen cero cuando la decisi\xF3n es no senoidal"
+    comment: "Los par\xE1metros valen cero cuando la decisi\xF3n \nes no senoidal"
     factor1: '100'
     factor10: '1'
     factor2: '1'
