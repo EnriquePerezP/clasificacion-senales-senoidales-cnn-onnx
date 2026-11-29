@@ -2,22 +2,17 @@
 
 # Clasificación de señales senoidales con CNN y ONNX Runtime
 
-**Detección de senoidales y estimación de frecuencia, amplitud y fase en GNU Radio**
+Detección de senoidales y estimación de frecuencia, amplitud y fase en GNU Radio mediante dos CNN 1D que se ejecutan en CPU.
 
-[![Python 3.11](https://img.shields.io/badge/Python-3.11-3776AB?style=flat&logo=python&logoColor=white)](https://www.python.org/)
-[![PyTorch 2.15](https://img.shields.io/badge/PyTorch-2.15-EE4C2C?style=flat&logo=pytorch&logoColor=white)](https://pytorch.org/)
-[![ONNX Runtime CPU](https://img.shields.io/badge/ONNX%20Runtime-CPU-005CED?style=flat&logo=onnx&logoColor=white)](https://onnxruntime.ai/)
-[![GNU Radio 3.10](https://img.shields.io/badge/GNU%20Radio-3.10.12-FF6905?style=flat)](https://www.gnuradio.org/)
+[**Ejecutar la demo**](#inicio-rápido) · [**Ver resultados**](#resultados)
 
-[Descripción](#descripción-general) · [Arquitectura](#arquitectura) · [Inicio rápido](#inicio-rápido) · [Resultados](#resultados) · [Estructura](#estructura-del-repositorio) · [Documentación técnica](docs/metodologia-y-reproducibilidad.md)
-
-<br>
-
-<img src="docs/figuras/bloques-gnu-radio.png" alt="Diagrama de GNU Radio Companion. La señal y el ruido se suman, Stream to Vector agrupa 1024 muestras y el bloque Detector y estimador ONNX entrega cinco salidas." width="100%">
+<img src="docs/figuras/demo-cpu.png" alt="Simulación en GNU Radio con una senoidal de 500 Hz. El gráfico muestra seis ciclos en 12 ms. Debajo se leen las cinco salidas del bloque ONNX." width="100%">
 
 </div>
 
----
+La captura muestra 12 ms de una senoidal simulada de 500 Hz. Para cada decisión, el bloque analiza 1024 muestras a 8 kHz, equivalentes a 128 ms de señal. [Ver la interfaz con sus controles](docs/figuras/inferencia-gnu-radio.png)
+
+En la prueba con ruido gaussiano, el **detector desplegado** acertó **82 de 90 ventanas** con ruido relativo `r = 0.20`. Al subir a `r = 0.40`, dejó de detectar senoidales (**0 de 45**). La intensidad `r` es la desviación estándar del ruido dividida entre el valor pico absoluto de la señal limpia. [Consultar el barrido de ruido](#robustez-del-detector-frente-al-ruido)
 
 ## Descripción general
 
@@ -35,7 +30,74 @@ El **detector** recibe una ventana de 1024 muestras reales. Si la probabilidad s
 
 ---
 
+## Inicio rápido
+
+### 1. Inferencia en Python (ONNX Runtime)
+
+El entorno de inferencia se probó con **Python 3.11** en Windows. Desde una sesión de PowerShell donde `python --version` indique `3.11.x`, los siguientes comandos clonan el repositorio y ejecutan un ejemplo.
+
+```powershell
+git clone https://github.com/EnriquePerezP/clasificacion-senales-senoidales-cnn-onnx.git
+cd clasificacion-senales-senoidales-cnn-onnx
+
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install numpy==2.4.6 PyYAML==6.0.3 onnxruntime==1.32.0
+
+python onnx/inferencia_onnx.py
+```
+
+Salida de referencia con los modelos incluidos y una senoidal de 550 Hz, amplitud 0.625 y fase inicial de 180°.
+
+```text
+Inferencia realizada únicamente con ONNX Runtime
+Probabilidad senoidal: 99.28%
+Resultado: señal senoidal
+Frecuencia estimada: 502.81 Hz (real 550.00 Hz)
+Amplitud estimada: 0.533 (real 0.625)
+Fase estimada: 24.39 grados (real 180.00 grados)
+```
+
+Para comprobar también el rechazo de una señal cuadrada, ejecuta `python -m unittest discover -s tests -v` desde la raíz del proyecto.
+
+#### Uso programático mínimo
+
+```python
+import sys
+sys.path.insert(0, "onnx")
+
+from inferencia_onnx import analizar_senal_onnx, cargar_sistema_onnx
+from modelos.generador_senales import generar_senoidal
+
+detector, estimador = cargar_sistema_onnx()
+_, muestras = generar_senoidal(frecuencia=550, amplitud=0.625, fase_grados=180)
+resultado = analizar_senal_onnx(muestras, detector, estimador)
+print(resultado)
+```
+
+### 2. Simulación interactiva en GNU Radio
+
+Probado en Windows con **Radioconda** (GNU Radio 3.10.12.0, Python 3.12.9 y Qt 5.15.15). Desde **radioconda Prompt** (`cmd.exe`) en la raíz del proyecto:
+
+```bat
+python -m pip install numpy==2.2.3 PyYAML==6.0.2 onnxruntime==1.30.0
+set "PYTHONPATH=%CD%;%PYTHONPATH%"
+python gnu_radio/clasificacion_senales_senoidales_cnn_onnx.py
+```
+
+Para editar el diagrama de bloques en Companion, ejecuta el siguiente comando en el mismo **radioconda Prompt**, con la raíz del proyecto en `PYTHONPATH`.
+
+```bat
+gnuradio-companion gnu_radio/clasificacion_senales_senoidales_cnn_onnx.grc
+```
+
+La interfaz permite alternar entre onda senoidal, cuadrada y triangular, variar frecuencia, amplitud y nivel de ruido gaussiano, y observar la señal temporal junto con las cinco salidas del bloque (`probabilidad`, `decisión`, `frecuencia`, `amplitud` y `fase`).
+
+---
+
 ## Arquitectura
+
+<img src="docs/figuras/bloques-gnu-radio.png" alt="Diagrama de GNU Radio Companion. La señal y el ruido se suman, Stream to Vector agrupa 1024 muestras y el bloque Detector y estimador ONNX entrega cinco salidas." width="100%">
 
 El detector asigna a cada ventana una probabilidad `p` entre 0 y 1 de que la señal sea senoidal. Los cinco puertos del bloque entregan, en orden, **probabilidad, decisión, frecuencia, amplitud y fase**. Cuando la decisión es `0`, el primer puerto conserva la probabilidad calculada y los tres puertos de parámetros toman el valor cero.
 
@@ -71,63 +133,7 @@ En ambos modelos ONNX, la entrada `muestras` tiene la forma `(B, 1, 1024)`. **`B
 
 ---
 
-## Inicio rápido
-
-### 1. Inferencia en Python (ONNX Runtime)
-
-El entorno de inferencia se probó con **Python 3.11** en Windows. Desde una sesión de PowerShell donde `python --version` indique `3.11.x`, los siguientes comandos clonan el repositorio y ejecutan un ejemplo.
-
-```powershell
-git clone https://github.com/EnriquePerezP/clasificacion-senales-senoidales-cnn-onnx.git
-cd clasificacion-senales-senoidales-cnn-onnx
-
-python -m venv .venv
-.\.venv\Scripts\Activate.ps1
-python -m pip install numpy==2.4.6 PyYAML==6.0.3 onnxruntime==1.32.0
-
-python onnx/inferencia_onnx.py
-```
-
-#### Uso programático mínimo
-
-```python
-import sys
-sys.path.insert(0, "onnx")
-
-from inferencia_onnx import analizar_senal_onnx, cargar_sistema_onnx
-from modelos.generador_senales import generar_senoidal
-
-detector, estimador = cargar_sistema_onnx()
-_, muestras = generar_senoidal(frecuencia=550, amplitud=0.625, fase_grados=180)
-resultado = analizar_senal_onnx(muestras, detector, estimador)
-print(resultado)
-```
-
-### 2. Simulación interactiva en GNU Radio
-
-Probado en Windows con **Radioconda** (GNU Radio 3.10.12.0, Python 3.12.9 y Qt 5.15.15). Desde **radioconda Prompt** (`cmd.exe`) en la raíz del proyecto:
-
-```bat
-python -m pip install numpy==2.2.3 PyYAML==6.0.2 onnxruntime==1.30.0
-set "PYTHONPATH=%CD%;%PYTHONPATH%"
-python gnu_radio/clasificacion_senales_senoidales_cnn_onnx.py
-```
-
-Para abrir y editar el diagrama de bloques en Companion:
-
-```bat
-gnuradio-companion gnu_radio/clasificacion_senales_senoidales_cnn_onnx.grc
-```
-
-La interfaz permite alternar entre onda senoidal, cuadrada y triangular, variar frecuencia, amplitud y nivel de ruido gaussiano, y observar la señal temporal junto con las cinco salidas del bloque (`probabilidad`, `decisión`, `frecuencia`, `amplitud` y `fase`).
-
----
-
 ## Resultados
-
-### Detector de referencia
-
-El detector entrenado con el conjunto principal de señales con ruido acertó **79 de 90 ventanas de prueba (87.78 %)**. Detectó 40 de las 45 senoidales. Las seis falsas alarmas correspondieron a señales triangulares. [Matriz de confusión y resultados por forma de onda](docs/resultados-detallados.md#detección-por-forma-de-onda)
 
 ### Robustez del detector frente al ruido
 
@@ -146,6 +152,10 @@ Se compararon un detector entrenado con señales limpias y otro entrenado con es
 El detector aumentado obtuvo mayor exactitud en los tres niveles ensayados de $r = 0.05$, $0.10$ y $0.20$. La mayor diferencia fue de **41.11 pp** en $r = 0.20$. En esta comparación también cambió el número de actualizaciones de los pesos por época, de 14 en el detector limpio a 27 en el aumentado. Para atribuir la diferencia exclusivamente a las copias ruidosas haría falta igualar ese número.
 
 En $r = 0.40$, ambos detectores clasificaron **las 90 ventanas como no senoidales**. Acertaron las 45 negativas y omitieron las 45 senoidales, lo que dio **50 % de exactitud y 0 % de sensibilidad** para la clase senoidal.
+
+### Detector de referencia
+
+El detector entrenado con el conjunto principal de señales con ruido acertó **79 de 90 ventanas de prueba (87.78 %)**. Detectó 40 de las 45 senoidales. Las seis falsas alarmas correspondieron a señales triangulares. [Matriz de confusión y resultados por forma de onda](docs/resultados-detallados.md#detección-por-forma-de-onda)
 
 ### Estimación de parámetros y fidelidad ONNX
 
@@ -192,6 +202,11 @@ La exportación se verificó con una prueba independiente. Ambos grafos pasaron 
 ---
 
 ## Documentación adicional
+
+[![Python 3.11](https://img.shields.io/badge/Python-3.11-3776AB?style=flat&logo=python&logoColor=white)](https://www.python.org/)
+[![PyTorch 2.15](https://img.shields.io/badge/PyTorch-2.15-EE4C2C?style=flat&logo=pytorch&logoColor=white)](https://pytorch.org/)
+[![ONNX Runtime CPU](https://img.shields.io/badge/ONNX%20Runtime-CPU-005CED?style=flat&logo=onnx&logoColor=white)](https://onnxruntime.ai/)
+[![GNU Radio 3.10](https://img.shields.io/badge/GNU%20Radio-3.10.12-FF6905?style=flat)](https://www.gnuradio.org/)
 
 - [**Metodología, arquitectura y reproducibilidad**](docs/metodologia-y-reproducibilidad.md): formulación de señales, arquitectura capa por capa, entrenamiento en PyTorch, flujo de GNU Radio y guía completa para reproducir experimentos desde el commit de referencia `eaf32df`.
 - El análisis experimental desglosa las falsas alarmas, las senoidales omitidas al añadir ruido, los errores de estimación y las cinco salidas del bloque ante dos señales conocidas. [**Resultados experimentales**](docs/resultados-detallados.md)

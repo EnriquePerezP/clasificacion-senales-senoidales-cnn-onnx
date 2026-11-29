@@ -1,12 +1,11 @@
 import sys
+from pathlib import Path
 
-ruta_proyecto = (
-    r"C:\Users\angel\Documents\proyectos\onnx"
-    r"\Clasificación de señales senoidales con CNN y ONNX Runtime"
-)
-
-if ruta_proyecto not in sys.path:
-    sys.path.insert(0, ruta_proyecto)
+# Companion evalúa este código en memoria. El flujo generado sí tiene archivo.
+if "__file__" in globals():
+    carpeta = Path(__file__).resolve().parent
+    if (carpeta / "bloque_inferencia_onnx.py").is_file():
+        sys.path.insert(0, str(carpeta.parent))
 
 from gnu_radio import bloque_inferencia_onnx
 

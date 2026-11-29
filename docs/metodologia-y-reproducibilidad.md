@@ -125,7 +125,14 @@ flowchart TD
 
 - Companion fija `samp_rate=8000` y `numero_muestras=1024` de forma independiente a [`configuracion.yml`](../configuracion.yml).
 - En entrenamiento y validación, el detector calcula la exactitud con `logit >= 0` (equivalente al umbral `0.5`). Evaluación e inferencia leen el umbral del archivo YAML.
-- El envoltorio embebido ([`gnu_radio/codigo_embebido_onnx.py`](../gnu_radio/codigo_embebido_onnx.py)) contiene una ruta absoluta de desarrollo. Si deseas ejecutar una copia independiente del repositorio cuando la ruta original también existe en el equipo, precarga el bloque local desde la raíz de esa copia en **radioconda Prompt**:
+- Al ejecutar el flujo generado, el bloque embebido carga el código desde la copia del proyecto que contiene ese flujo. Al abrir el diagrama o compilarlo con `grcc`, Companion también evalúa el bloque en memoria. Desde la raíz de la copia que se desea usar, prepara **radioconda Prompt** y abre el diagrama en esa misma sesión.
+
+```bat
+set "PYTHONPATH=%CD%;%PYTHONPATH%"
+gnuradio-companion gnu_radio/clasificacion_senales_senoidales_cnn_onnx.grc
+```
+
+En la revisión histórica `eaf32df` y en el tag `1`, el bloque embebido aún contiene la ruta absoluta de desarrollo. Para ejecutar una de esas revisiones cuando también exista la carpeta original en el equipo, precarga el bloque desde la raíz de la copia histórica.
 
 ```bat
 python -c "import runpy, sys; from gnu_radio import bloque_inferencia_onnx; sys.path.insert(0, 'gnu_radio'); runpy.run_module('clasificacion_senales_senoidales_cnn_onnx', run_name='__main__')"
