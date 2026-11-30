@@ -99,8 +99,6 @@ El siguiente ejemplo muestra cómo integrar los modelos ONNX en un programa Pyth
 
 Los resultados de la inferencia se presentan en un diccionario de Python que contiene la clasificación de la señal, su probabilidad senoidal y, cuando corresponde, los parámetros estimados.
 
-#### Uso programático mínimo
-
 ```python
 import sys
 sys.path.insert(0, "onnx")
