@@ -73,6 +73,12 @@ En ambos modelos ONNX, la entrada `muestras` tiene la forma `(B, 1, 1024)`. **`B
 
 ## Inicio rápido
 
+### Demostración de inferencia desde la terminal
+
+Esta demostración permite comprobar el funcionamiento del sistema de detección y estimación de señales senoidales mediante ONNX Runtime, sin necesidad de utilizar GNU Radio ni realizar nuevamente el entrenamiento de las redes neuronales.
+
+El programa genera una señal senoidal con parámetros conocidos, ejecuta la inferencia mediante los modelos previamente entrenados y presenta en la terminal la probabilidad de clasificación y los parámetros estimados, junto con sus valores reales de referencia.
+
 ### 1. Inferencia en Python (ONNX Runtime)
 
 El entorno de inferencia se probó con **Python 3.11** en Windows. Desde una sesión de PowerShell donde `python --version` indique `3.11.x`, los siguientes comandos clonan el repositorio y ejecutan un ejemplo.
