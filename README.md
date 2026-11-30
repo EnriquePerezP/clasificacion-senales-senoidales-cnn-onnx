@@ -93,6 +93,11 @@ python -m pip install numpy==2.4.6 PyYAML==6.0.3 onnxruntime==1.32.0
 
 python onnx/inferencia_onnx.py
 ```
+### Inferencia con parámetros personalizados
+
+El siguiente ejemplo muestra cómo integrar los modelos ONNX en un programa Python. El usuario puede modificar la frecuencia, amplitud y fase de la señal generada para evaluar el comportamiento del detector y del estimador bajo diferentes condiciones de entrada.
+
+Los resultados de la inferencia se presentan en un diccionario de Python que contiene la clasificación de la señal, su probabilidad senoidal y, cuando corresponde, los parámetros estimados.
 
 #### Uso programático mínimo
 
