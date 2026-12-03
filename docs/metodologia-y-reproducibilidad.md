@@ -39,22 +39,6 @@ Con semilla fija `42`, la división sigue una proporción **70 % entrenamiento /
 
 En el experimento de ruido, las 840 ventanas de entrenamiento del detector aumentado proceden de **420 señales distintas**, cada una con su copia ruidosa. Con lotes de hasta 32 ventanas y una actualización de Adam por lote, el detector limpio realiza **14 actualizaciones por época** y el aumentado, **27**. Se conservan los lotes finales de 4 y 8 ventanas, respectivamente. En prueba, ambos detectores reciben las mismas 90 señales de origen y, para cada intensidad, exactamente las mismas muestras de ruido.
 
-### Procedencia de modelos y grafos exportados
-
-```mermaid
-flowchart TD
-    G["Generador de señales + configuracion.yml"] --> D["CSV principal con ruido"]
-    G --> L["Conjunto limpio temporal"]
-    D --> B["Detector de referencia"]
-    D -->|Solo senoidales| E["Estimador de parámetros"]
-    L --> C["Detector limpio"]
-    L -->|Originales + copias con ruido| A["Detector aumentado"]
-    C --> R["Barrido de ruido"]
-    A --> R
-    A --> OD["Detector ONNX (con sigmoide)"]
-    E --> OE["Estimador ONNX"]
-```
-
 ---
 
 ## 2. Arquitectura de las redes y entrenamiento
